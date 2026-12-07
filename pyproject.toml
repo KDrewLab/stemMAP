@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stemmap"
+version = "0.1.0.dev0"
+description = "Build a protein complex map from CF-MS elution files, following the stem.MAP methods (Google Colab friendly)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pandas",
+    "scipy",
+    "pyarrow",
+    "openpyxl",
+    "requests",
+    "matplotlib",
+    "scikit-learn",
+]
+
+[project.optional-dependencies]
+# Training and prediction (stemmap.training). Kept optional so the light modules install fast.
+# Pinned so every run trains the same 13 base models (checked with 1.6.3, Python 3.12); the extras pull in LightGBM,
+# CatBoost, XGBoost and fastai, which plain autogluon.tabular does not install.
+autogluon = ["autogluon.tabular[lightgbm,catboost,xgboost,fastai]==1.6.3"]
+# Clustering and the clique metric come from the Python 3 branch of protein_complex_maps:
+#   pip install "git+https://github.com/KDrewLab/protein_complex_maps@py3-migration"
+test = ["pytest", "nbformat"]
+
+[project.urls]
+Repository = "https://github.com/KDrewLab/stemMAP"
+
+[tool.setuptools.packages.find]
+include = ["stemmap*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: trains a small AutoGluon model (about a minute); skipped when AutoGluon is not installed"]
