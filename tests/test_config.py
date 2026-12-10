@@ -14,14 +14,16 @@ def test_defaults_match_design():
     assert cfg["holdout_frac"] == 0.1
     assert len(cfg["base_models"]) == 13
     assert cfg["sweep_thresholds"] is None
+    assert cfg["sweep_fractions"] == config.DEFAULT_SWEEP_FRACTIONS and len(cfg["sweep_fractions"]) == 12
     assert cfg["autogluon_time_limit"] == config.RUNTIME_PROFILES["free"]["autogluon_time_limit"]
 
 
 def test_reproduce_preset():
     cfg = config.make_config(preset="reproduce_stemMAP")
     assert cfg["mcl_inflations"] == [1.2, 3, 7]
-    assert cfg["clustering_combinations"] == [(0.987, 0.35, 0.7, 7)]
-    assert len(cfg["sweep_thresholds"]) == 21 and cfg["sweep_thresholds"][0] == 0.987
+    assert cfg["clustering_combinations"] == [{"fraction": 0.001695, "density": 0.35, "overlap": 0.7, "inflation": 7}]
+    assert cfg["sweep_thresholds"] is None      # new model -> fractions, not 2024 scores
+    assert cfg["sweep_fractions"] == config.DEFAULT_SWEEP_FRACTIONS
     assert cfg["experiment_names"] == ["MES_IEX_mixedbed_20180212", "Mallam_MES_SEC_RNAse", "Mallam_MES_control"]
     assert len(cfg["elut_files"]) == 3
     assert cfg["id_prefix"] == "stemMAP"
@@ -44,6 +46,9 @@ def test_unknown_setting_rejected():
 @pytest.mark.parametrize("bad", [
     {"min_psms": 0}, {"prior_replace_fraction": 1.5}, {"prior_random_range": (9e-6, 1e-6)},
     {"holdout_frac": 0}, {"resume_from": "features"}, {"clustering_combinations": [(0.9, 0.35)]},
+    {"clustering_combinations": [{"fraction": 0.01, "threshold": 0.9, "density": 0.35, "overlap": 0.8, "inflation": 2}]},
+    {"clustering_combinations": [{"fraction": 0.01, "density": 0.35, "overlap": 0.8}]},
+    {"sweep_fractions": []}, {"sweep_fractions": [0.5, 1.5]}, {"sweep_thresholds": []},
     {"elut_files": ["a", "b"], "experiment_names": ["x"]}, {"experiment_names": ["x", "x"]},
 ])
 def test_validation(bad):
@@ -64,6 +69,19 @@ def test_published_fractions_monotonic():
     assert fr == sorted(fr) and fr[-1] == 1.0 and len(thr) == 21
 
 
+def test_default_sweep_fractions():
+    assert config.DEFAULT_SWEEP_SCORES_2024 == [0.987, 0.986, 0.984, 0.98, 0.95, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.1]
+    assert config.DEFAULT_SWEEP_FRACTIONS[0] == 0.001695 and config.DEFAULT_SWEEP_FRACTIONS[-1] == 1.0
+    assert config.DEFAULT_SWEEP_FRACTIONS == sorted(config.DEFAULT_SWEEP_FRACTIONS)
+
+
+def test_explicit_thresholds_and_combinations_accepted():
+    cfg = config.make_config(sweep_thresholds=[0.95, 0.9],
+                             clustering_combinations=[(0.9, 0.35, 0.8, 2), {"threshold": 0.95, "density": 0.35,
+                                                                             "overlap": 0.7, "inflation": 3}])
+    assert "2 score thresholds" in config.summary(cfg)
+
+
 def test_save_run_config(tmp_path):
     cfg = config.make_config(preset="reproduce_stemMAP")
     p = config.save_run_config(cfg, tmp_path / "run")
@@ -74,4 +92,44 @@ def test_save_run_config(tmp_path):
 
 def test_summary_runs():
     s = config.summary(config.make_config(preset="reproduce_stemMAP"))
-    assert "21 thresholds" in s and "13 base models" in s
+    assert "12 network fractions" in s and "13 base models" in s and "1 extra combination" in s
+
+
+def test_form_empty_fields_keep_preset():
+    from stemmap import config
+    cfg = config.from_form(preset="reproduce_stemMAP", runtime_profile="free", run_folder=" /tmp/run ",
+                           elut_files="", experiment_names="", species_taxid="", mcl_inflations="")
+    ref = config.make_config(preset="reproduce_stemMAP", runtime_profile="free", run_folder="/tmp/run")
+    assert cfg == ref
+
+
+def test_form_parsing_lists_numbers_and_own_pairs():
+    import pytest
+    from stemmap import config
+    cfg = config.from_form(run_folder="/tmp/r", elut_files="a.elut, b.elut\nc.elut", experiment_names="a,b,c",
+                           species_taxid="9606", min_psms=3, mcl_inflations="1.2, 3,7", resume_from="model",
+                           benchmark_source="My own pairs", pairs_are_human=True,
+                           train_positives="tp.txt", train_negatives="tn.txt", test_positives="sp.txt", test_negatives="sn.txt")
+    assert cfg["elut_files"] == ["a.elut", "b.elut", "c.elut"] and cfg["species_taxid"] == 9606
+    assert cfg["mcl_inflations"] == [1.2, 3.0, 7.0] and cfg["min_psms"] == 3 and cfg["resume_from"] == "model"
+    assert cfg["benchmark_source"] == "own_pairs" and cfg["pairs_are_human"] is True
+    assert cfg["benchmark_pair_files"] == {"train_pos": "tp.txt", "train_neg": "tn.txt", "test_pos": "sp.txt", "test_neg": "sn.txt"}
+    with pytest.raises(ValueError, match="missing"):
+        config.from_form(run_folder="/tmp/r", benchmark_source="My own pairs", train_positives="tp.txt")
+    with pytest.raises(ValueError, match="mcl_inflations"):
+        config.from_form(run_folder="/tmp/r", mcl_inflations="1.2, x")
+    with pytest.raises(ValueError, match="run_folder"):
+        config.from_form(run_folder="  ")
+    with pytest.raises(ValueError, match="one name per elution file"):
+        config.from_form(run_folder="/tmp/r", elut_files="a,b", experiment_names="a")
+
+
+def test_form_other_settings_and_feature_matrix():
+    import pytest
+    from stemmap import config
+    cfg = config.from_form(run_folder="/tmp/r", feature_matrix=" m.parquet ", other_settings="{'holdout_frac': 0.2, 'mcl_inflations': [2]}")
+    assert cfg["feature_matrix"] == "m.parquet" and cfg["holdout_frac"] == 0.2 and cfg["mcl_inflations"] == [2]
+    with pytest.raises(ValueError, match="Python dict"):
+        config.from_form(run_folder="/tmp/r", other_settings="holdout_frac=0.2")
+    with pytest.raises(KeyError, match="Unknown"):
+        config.from_form(run_folder="/tmp/r", other_settings="{'holdout_fraction': 0.2}")

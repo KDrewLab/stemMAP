@@ -9,6 +9,11 @@ Steps (counts reported at each checkpoint, Table 1 of the methods):
 5. keep pairs present in the feature matrix;
 6. training positives only: keep those with average correlation over the experiments >= ``min_avg_corr``.
 
+Own pairs (``benchmark_source='own_pairs'``): the four pair files are given by the user, normally already in the target
+species' IDs (``mapping=None``: step 3 skipped). Because the prior features come from hu.MAP 3.0, step 3b removes
+own **test** pairs that are hu.MAP 3.0 **training** pairs and own **training** pairs that are hu.MAP 3.0 **test** pairs
+(positives and negatives of hu.MAP 3.0, unordered pairs), see ``humap3_pair_keys`` / ``remove_humap3_overlap``.
+
 Reproduction (Erin's files + 20230828 mapping + published matrix) gives 2,767 / 9,753 / 2,782 / 237,820 after mapping,
 2,487 / 8,827 / 2,519 / 216,523 in the matrix and 1,452 training positives after the filter
 (``Test_training_mapped_20231027`` and ``Comparing_individual_correlation-scores_vs_labels_in_test_and_training_20240321`` notebooks).
@@ -90,11 +95,59 @@ def _handle_overlaps(sets: dict, rng: np.random.Generator) -> tuple[dict, dict]:
         drop["test_neg" if rng.random() < 0.5 else "train_neg"].add(pair)
     out = {}
     for k, v in sets.items():
-        keep = [p not in drop[k] for p in zip(v.id1, v.id2)]
+        keep = np.array([p not in drop[k] for p in zip(v.id1, v.id2)], dtype=bool)   # array: an empty list would select no columns
         out[k] = v[keep].reset_index(drop=True)
     report = {"label_conflicts_dropped": len(conflicts), "positives_in_train_and_test": len(both_pos),
               "negatives_in_train_and_test": len(both_neg)}
     return out, report
+
+
+def _pair_keys(df: pd.DataFrame) -> set:
+    u = _unique_pairs(df)
+    return set(zip(u.id1, u.id2))
+
+
+def map_pairs(df: pd.DataFrame, mapping) -> pd.DataFrame:
+    """Map both IDs with ``mapping`` (dict); pairs with an unmapped protein are dropped. ``mapping=None`` = no mapping."""
+    df = df[["id1", "id2"]].astype(str)
+    if mapping is None:
+        return df.reset_index(drop=True)
+    a = df.id1.map(mapping); b = df.id2.map(mapping)
+    keep = a.notna() & b.notna()
+    return pd.DataFrame({"id1": a[keep].to_numpy(), "id2": b[keep].to_numpy()})
+
+
+def humap3_pair_keys(humap3_pair_lists: dict, mapping) -> dict:
+    """hu.MAP 3.0 benchmark pairs (human IDs; positives and negatives) mapped to the target species, as unordered pairs.
+
+    Returns ``{"train": set, "test": set}`` of (lo, hi) tuples. ``mapping=None`` for human data.
+    """
+    out = {}
+    for split in ("train", "test"):
+        keys = set()
+        for lab in ("pos", "neg"):
+            keys |= _pair_keys(map_pairs(humap3_pair_lists[f"{split}_{lab}"], mapping))
+        out[split] = keys
+    return out
+
+
+def remove_humap3_overlap(sets: dict, humap3_keys: dict) -> tuple[dict, pd.DataFrame]:
+    """Remove own test pairs that are hu.MAP 3.0 training pairs, and own training pairs that are hu.MAP 3.0 test pairs.
+
+    ``sets``: set name -> DataFrame(id1, id2) in the target species. Pairs are matched unordered. Returns the filtered
+    sets and a report table (one row per set: pairs before, removed, after, and which hu.MAP 3.0 split was checked).
+    """
+    out, rows = {}, []
+    for k in SETS:
+        v = sets[k][["id1", "id2"]].astype(str).reset_index(drop=True)
+        other = "test" if k.startswith("train") else "train"
+        a = v.id1.to_numpy(); b = v.id2.to_numpy()
+        lo = np.where(a < b, a, b); hi = np.where(a < b, b, a)
+        hit = np.fromiter(((x, y) in humap3_keys[other] for x, y in zip(lo, hi)), bool, len(v))
+        out[k] = v[~hit].reset_index(drop=True)
+        rows.append({"set": k, "checked_against": f"hu.MAP 3.0 {other} pairs (pos + neg)",
+                     "pairs": len(v), "removed": int(hit.sum()), "kept": int((~hit).sum())})
+    return out, pd.DataFrame(rows).set_index("set")
 
 
 def _rows_in_matrix(pairs: pd.DataFrame, featmat: PairTable, sorted_keys, order) -> np.ndarray:
@@ -120,24 +173,30 @@ def average_correlation(featmat: PairTable, rows, columns=None) -> np.ndarray:
 
 
 def build(pair_lists: dict, mapping: dict, featmat: PairTable, *, n_train_negatives: int = 10000,
-          min_avg_corr: float = 0.1, seed: int = 42, corr_columns=None) -> Benchmark:
-    """Build the labelled benchmark. ``pair_lists``: set name -> DataFrame(id1, id2) of human pairs."""
+          min_avg_corr: float = 0.1, seed: int = 42, corr_columns=None, humap3_keys: dict | None = None) -> Benchmark:
+    """Build the labelled benchmark.
+
+    ``pair_lists``: set name -> DataFrame(id1, id2), human IDs mapped with ``mapping`` (``mapping=None``: already in
+    the target species' IDs). ``humap3_keys`` (own pairs only, from ``humap3_pair_keys``): remove the hu.MAP 3.0
+    overlap after mapping; the report is ``counts.attrs["humap3_overlap"]``.
+    """
     rng = np.random.default_rng(seed)
     counts = {}
     sets = {k: pair_lists[k][["id1", "id2"]].astype(str).reset_index(drop=True) for k in SETS}
-    counts["input (human)"] = {k: len(v) for k, v in sets.items()}
+    counts["input (human)" if mapping is not None else "input"] = {k: len(v) for k, v in sets.items()}
 
     if len(sets["train_neg"]) > n_train_negatives:
         idx = rng.choice(len(sets["train_neg"]), n_train_negatives, replace=False)
         sets["train_neg"] = sets["train_neg"].iloc[np.sort(idx)].reset_index(drop=True)
     counts["after negative subsampling"] = {k: len(v) for k, v in sets.items()}
 
-    mapped = {}
-    for k, v in sets.items():
-        a = v.id1.map(mapping); b = v.id2.map(mapping)
-        keep = a.notna() & b.notna()
-        mapped[k] = pd.DataFrame({"id1": a[keep].to_numpy(), "id2": b[keep].to_numpy()})
-    counts["mapped to target"] = {k: len(v) for k, v in mapped.items()}
+    mapped = {k: map_pairs(v, mapping) for k, v in sets.items()}
+    if mapping is not None:
+        counts["mapped to target"] = {k: len(v) for k, v in mapped.items()}
+    humap3_report = None
+    if humap3_keys is not None:
+        mapped, humap3_report = remove_humap3_overlap(mapped, humap3_keys)
+        counts["after removing hu.MAP 3.0 overlap"] = {k: len(v) for k, v in mapped.items()}
 
     mapped, overlap = _handle_overlaps(mapped, rng)
     counts["after overlap handling"] = {k: len(v) for k, v in mapped.items()}
@@ -157,6 +216,8 @@ def build(pair_lists: dict, mapping: dict, featmat: PairTable, *, n_train_negati
 
     table = pd.DataFrame(counts).T[list(SETS)]
     table.attrs["overlap"] = overlap
+    if humap3_report is not None:
+        table.attrs["humap3_overlap"] = humap3_report
     return Benchmark(
         train_rows=np.r_[rows["train_pos"], rows["train_neg"]],
         train_labels=np.r_[np.ones(len(rows["train_pos"]), int), -np.ones(len(rows["train_neg"]), int)],

@@ -20,12 +20,14 @@ def md(text):
     cells.append(nbf.v4.new_markdown_cell(text.strip("\n")))
 
 
-def code(text):
-    cells.append(nbf.v4.new_code_cell(text.strip("\n")))
+def code(text, title):
+    """Code cell shown as a Colab form: only the title (and any # @param fields) is visible; double-click shows the code."""
+    src = f'# @title {title} {{ display-mode: "form" }}\n' + text.strip("\n")
+    cells.append(nbf.v4.new_code_cell(src, metadata={"cellView": "form"}))
 
 
-def pending(step, what):
-    code(f'print("PENDING ({step}): {what}")')
+def pending(step, what, title):
+    code(f'print("PENDING ({step}): {what}")', title)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -42,10 +44,11 @@ following the stem.MAP methods (bioRxiv 10.64898/2026.11.04.764359):
 5. **Clustering** — ClusterOne then MCL, swept over score thresholds.
 6. **Final map** — a high-precision and a high-recall clustering, merged and evaluated once on the test complexes.
 
-**How to use:** run the cells top to bottom. Set your inputs in the **Config** cell. All outputs go to a run folder on
+**How to use:** fill in the fields of the **Config** form, then run the cells top to bottom (Runtime → Run all).
+The code of each cell is hidden; double-click a cell (or "Show code") to see it. All outputs go to a run folder on
 Google Drive, so a disconnected session can resume (`resume_from`).
 
-To reproduce stem.MAP, set `preset = "reproduce_stemMAP"` in the Config cell — inputs are fetched from public sources.
+To reproduce stem.MAP, choose `preset = reproduce_stemMAP` in the Config form — inputs are fetched from public sources.
 """)
 
 md("## 0. Setup")
@@ -58,40 +61,77 @@ code(f"""
 import os
 os.environ["CLUSTERONE_JAR"] = "/content/cluster_one-1.0.jar"
 os.environ["MCL_BIN"] = "/usr/bin/mcl"
-""")
+""", "Install packages, MCL and ClusterOne")
 code("""
 # Google Drive: holds the run folder (outputs, resumable stages) and, optionally, your input files.
 from google.colab import drive
 drive.mount("/content/drive")
-""")
+""", "Mount Google Drive")
 
 md("""
 ## 1. Config
 
-Change the values below, then run the cell. `preset = "reproduce_stemMAP"` fills in the stem.MAP inputs and settings
-(the values marked † in the design); anything you set explicitly in `overrides` wins over the preset.
+Fill in the form on the right, then run the cell. Lists (files, names, inflations) are **comma-separated**.
+**Empty fields keep the preset's value**: with `preset = reproduce_stemMAP` everything is filled in from the stem.MAP
+inputs, so only `run_folder` is needed. Files can be Drive paths (`/content/drive/MyDrive/...`), URLs or public Drive IDs
+(`drive:<id>`).
+
+**Benchmark.** By default the labelled pairs come from the hu.MAP 3.0 Complex Portal benchmark (human, mapped to your
+species). Choose `My own pairs` to give your own four pair files (two protein IDs per line, in **your species' IDs**;
+tick `pairs_are_human` if they use human UniProt IDs and should be mapped like hu.MAP 3.0). Because the model's prior
+features come from hu.MAP 3.0, your **test** pairs that are hu.MAP 3.0 **training** pairs and your **training** pairs
+that are hu.MAP 3.0 **test** pairs are removed (positives and negatives of hu.MAP 3.0; the counts are shown in step 5).
+
+`other_settings` takes any other setting as a Python dict, e.g. `{"holdout_frac": 0.2, "clique_samples": 5000}`.
 """)
 code("""
+# @markdown ### Run
+preset = "custom"  # @param ["custom", "reproduce_stemMAP"]
+runtime_profile = "free"  # @param ["free", "pro"]
+run_folder = "/content/drive/MyDrive/complex_map_runs/my_run"  # @param {type:"string"}
+# @markdown ### Elution data
+elut_files = ""  # @param {type:"string"}
+experiment_names = ""  # @param {type:"string"}
+species_taxid = ""  # @param {type:"string"}
+# @markdown <small>empty = mouse (10090); 9606 = human (no ortholog mapping)</small>
+mapping_file = ""  # @param {type:"string"}
+feature_matrix = ""  # @param {type:"string"}
+min_psms = 2  # @param {type:"integer"}
+poisson_iterations = 100  # @param {type:"integer"}
+# @markdown ### Benchmark
+benchmark_source = "hu.MAP 3.0 (default)"  # @param ["hu.MAP 3.0 (default)", "My own pairs"]
+# @markdown <small>My own pairs only:</small>
+train_positives = ""  # @param {type:"string"}
+train_negatives = ""  # @param {type:"string"}
+test_positives = ""  # @param {type:"string"}
+test_negatives = ""  # @param {type:"string"}
+pairs_are_human = False  # @param {type:"boolean"}
+n_train_negatives = 10000  # @param {type:"integer"}
+min_avg_corr = 0.1  # @param {type:"number"}
+# @markdown ### Clustering
+mcl_inflations = ""  # @param {type:"string"}
+sweep_fractions = ""  # @param {type:"string"}
+# @markdown ### Run control
+seed = 42  # @param {type:"integer"}
+resume_from = "none"  # @param ["none", "model", "clustering", "final"]
+override_compatibility = False  # @param {type:"boolean"}
+other_settings = ""  # @param {type:"string"}
+
 from stemmap import config
 
-preset = "custom"            # "custom" or "reproduce_stemMAP"
-runtime_profile = "free"     # "free" (12 GB RAM, 2 CPUs) or "pro"
-run_folder = "/content/drive/MyDrive/complex_map_runs/my_run"
-
-overrides = dict(
-    # elut_files=["/content/drive/MyDrive/my_data/exp1.elut", "/content/drive/MyDrive/my_data/exp2.elut"],
-    # experiment_names=["exp1", "exp2"],
-    # species_taxid=10090,          # 9606 = human (no ortholog mapping)
-    # min_psms=2, poisson_iterations=100,
-    # min_avg_corr=0.1,
-    # mcl_inflations=[1.2, 2, 5],
-    # seed=42,
-)
-
-cfg = config.make_config(preset=preset, runtime_profile=runtime_profile, run_folder=run_folder, **overrides)
+cfg = config.from_form(
+    preset=preset, runtime_profile=runtime_profile, run_folder=run_folder,
+    elut_files=elut_files, experiment_names=experiment_names, species_taxid=species_taxid,
+    mapping_file=mapping_file, feature_matrix=feature_matrix, min_psms=min_psms, poisson_iterations=poisson_iterations,
+    benchmark_source=benchmark_source, pairs_are_human=pairs_are_human,
+    train_positives=train_positives, train_negatives=train_negatives,
+    test_positives=test_positives, test_negatives=test_negatives,
+    n_train_negatives=n_train_negatives, min_avg_corr=min_avg_corr,
+    mcl_inflations=mcl_inflations, sweep_fractions=sweep_fractions,
+    seed=seed, resume_from=resume_from, override_compatibility=override_compatibility, other_settings=other_settings)
 print(config.summary(cfg))
 print("saved:", config.save_run_config(cfg, run_folder))
-""")
+""", "1. Config — fill in the fields, then run")
 
 md("""
 ## 2. Load elution files
@@ -114,7 +154,7 @@ for name, spec in zip(names, cfg["elut_files"]):
     elution[name] = elut.load_elut(path)
 summary = pd.DataFrame({n: elut.summarize(d, cfg["min_psms"]) for n, d in elution.items()}).T
 summary
-""")
+""", "2. Load elution files")
 
 md("# Stage 1 — Model")
 md("""
@@ -149,7 +189,7 @@ else:
     features.write_parquet(featmat, feat_path)
 print(f"feature matrix: {len(featmat):,} pairs x {featmat.values.shape[1]} experiments ({featmat.memory_mb():,.0f} MB)")
 featmat.values.describe().T
-""")
+""", "3. Features")
 md("""
 ### 4. Orthologs and priors
 
@@ -179,7 +219,7 @@ else:
     print(f"one-to-one ortholog pairs: {len(ortholog_map):,}")
     print(f"feature-matrix proteins with a human ortholog: {covered:,} of {len(featmat.proteins):,} "
           f"({covered / len(featmat.proteins):.0%})")
-""")
+""", "4a. Ortholog mapping")
 md("""
 **Priors.** hu.MAP 3.0 human pair scores, mapped to your species, are multiplied with each correlation column
 (`humap3_pearsonR_<experiment> = pearsonR_<experiment> x score`). Pairs without a hu.MAP score get a tiny random value
@@ -197,12 +237,13 @@ print("hu.MAP 3.0:", mapped_scores.counts)
 print(f"feature-matrix pairs with a hu.MAP 3.0 score: {prior_coverage['pairs_with_humap3_score']:,} of {prior_coverage['pairs']:,} "
       f"({prior_coverage['share_with_score']:.1%}; stem.MAP: 19.6%)")
 del mapped_scores
-""")
+""", "4b. hu.MAP 3.0 priors")
 md("""
 ### 5. Benchmark
 
 Known complex-forming pairs (positives) and non-interacting pairs (negatives) from the hu.MAP 3.0 Complex Portal benchmark,
-split into train and test, mapped to your species. Training negatives are subsampled in human to `n_train_negatives`.
+split into train and test, mapped to your species — or your own pairs (`benchmark_source = My own pairs`), with the pairs
+that overlap the hu.MAP 3.0 benchmark removed. Training negatives are subsampled to `n_train_negatives`.
 Only pairs present in your feature matrix are used. **Training positives** whose average correlation over your experiments
 is below `min_avg_corr` are removed (no co-elution evidence to learn from); use the histogram and table below to choose it.
 The train/test **complexes** are used later to score the clusterings (train) and the final map (test).
@@ -213,18 +254,35 @@ import numpy as np
 import matplotlib.pyplot as plt
 from stemmap import benchmark as bm
 
-pair_specs = cfg["benchmark_pair_files"] or {k: bm.HUMAP3_BENCHMARK_URL.format(bm.HUMAP3_BENCHMARK_FILES[k]) for k in bm.SETS}
+humap3_specs = {k: bm.HUMAP3_BENCHMARK_URL.format(bm.HUMAP3_BENCHMARK_FILES[k]) for k in bm.SETS}
 cx_specs = cfg["benchmark_complex_files"] or {k: bm.HUMAP3_BENCHMARK_URL.format(bm.HUMAP3_BENCHMARK_FILES[f"{k}_complexes"])
                                               for k in ("train", "test")}
-pair_lists = {k: bm.load_pairs(io.resolve_input(v, cache_dir, filename=f"benchmark_{k}.txt")) for k, v in pair_specs.items()}
 complexes_h = {k: bm.load_complexes(io.resolve_input(v, cache_dir, filename=f"complexes_{k}.txt")) for k, v in cx_specs.items()}
 
-bench = bm.build(pair_lists, to_target, featmat, n_train_negatives=cfg["n_train_negatives"],
-                 min_avg_corr=cfg["min_avg_corr"], seed=cfg["seed"])
+if cfg["benchmark_source"] == "own_pairs":
+    # your own pairs; hu.MAP 3.0 train/test pairs are only used to remove the overlap
+    pair_lists = {k: bm.load_pairs(io.resolve_input(v, cache_dir, filename=f"own_{k}.txt"))
+                  for k, v in cfg["benchmark_pair_files"].items()}
+    humap3_lists = {k: bm.load_pairs(io.resolve_input(v, cache_dir, filename=f"humap3_website_{k}.txt"))
+                    for k, v in humap3_specs.items()}
+    humap3_keys = bm.humap3_pair_keys(humap3_lists, to_target)
+    bench = bm.build(pair_lists, to_target if cfg["pairs_are_human"] else None, featmat,
+                     n_train_negatives=cfg["n_train_negatives"], min_avg_corr=cfg["min_avg_corr"], seed=cfg["seed"],
+                     humap3_keys=humap3_keys)
+else:
+    pair_specs = cfg["benchmark_pair_files"] or humap3_specs
+    pair_lists = {k: bm.load_pairs(io.resolve_input(v, cache_dir, filename=f"benchmark_{k}.txt")) for k, v in pair_specs.items()}
+    bench = bm.build(pair_lists, to_target, featmat, n_train_negatives=cfg["n_train_negatives"],
+                     min_avg_corr=cfg["min_avg_corr"], seed=cfg["seed"])
 complexes, cx_counts = bm.map_benchmark_complexes(complexes_h, to_target)
 
 bench_dir = run_dir / "benchmark"; bench_dir.mkdir(exist_ok=True)
 bench.counts.to_csv(bench_dir / "counts.csv")
+if "humap3_overlap" in bench.counts.attrs:
+    hu_ov = bench.counts.attrs["humap3_overlap"]
+    hu_ov.to_csv(bench_dir / "humap3_overlap_removed.csv")
+    print("removed because they overlap the hu.MAP 3.0 benchmark (your test vs hu.MAP 3.0 train, your train vs hu.MAP 3.0 test):")
+    print(hu_ov.to_string()); print()
 for k, df in bench.mapped_pairs.items():
     df.to_csv(bench_dir / f"{k}_pairs.txt", sep="\\t", header=False, index=False)
 for k, cx in complexes.items():
@@ -238,7 +296,7 @@ if cfg["preset"] == "reproduce_stemMAP":
     print("published (mapped / in matrix):", list(ref["mapped"].values()), "/", list(ref["in_matrix"].values()),
           "; training positives after filter:", ref["train_pos_after_filter"])
 bench.counts
-""")
+""", "5. Benchmark pairs and complexes")
 code("""
 # Choose min_avg_corr: average correlation of training positives vs negatives
 fig, ax = plt.subplots(figsize=(7, 3.5))
@@ -249,7 +307,7 @@ ax.axvline(cfg["min_avg_corr"], color="k", ls="--", label=f"min_avg_corr = {cfg[
 ax.set_xlabel("average Pearson correlation over experiments"); ax.set_ylabel("density"); ax.legend()
 plt.show()
 bm.kept_fraction_table(bench.avg_corr_train)
-""")
+""", "5b. Choose min_avg_corr (histogram and kept-fraction table)")
 md("""
 ### 6. Compatibility check
 
@@ -272,7 +330,7 @@ for w in compat["warnings"]:
     print("warning:", w)
 compatibility.check(compat, override=cfg["override_compatibility"])
 compatibility.report_table(compat)
-""")
+""", "6. Compatibility check")
 md("""
 ### 7. Train
 
@@ -309,7 +367,7 @@ print("model used for prediction:", model_summary["best_model"], "| ensemble wei
 if model_summary["base_models_missing"]:
     print("WARNING: base models that did not train (time limit or error):", model_summary["base_models_missing"])
 model_summary["leaderboard"][["model", "score_val", "fit_time", "pred_time_val"]]
-""")
+""", "7. Train the model")
 md("""
 ### 8. Pair-level evaluation
 
@@ -341,7 +399,7 @@ evaluation.plot_pr(curves)
 plt.title("Test pairs (complete benchmark)"); plt.savefig(pred_dir / "test_pr_curve.png", dpi=150, bbox_inches="tight"); plt.show()
 display(pr_table)
 curves["model"]["markers"]
-""")
+""", "8. Pair-level evaluation (test PR curve)")
 md("""
 ### 9. Predict
 
@@ -366,24 +424,33 @@ print(f"network: {n_net:,} pairs with score >= {cfg['network_min_score']} -> {ne
 if cfg["preset"] == "reproduce_stemMAP":
     print(f"stem.MAP network (score >= 0.1): {config.STEMMAP_REFERENCE['network_pairs_min_0.1']:,} pairs")
 pd.Series(scores).describe(percentiles=[0.5, 0.9, 0.99, 0.999]).to_frame("score")
-""")
+""", "9. Predict all pairs and write the network")
 
 md("# Stage 2 — Clustering")
 md("### 10. Threshold sweep")
-pending("B6", "stemmap.sweep: ClusterOne + MCL over thresholds x inflations; clique precision/recall vs train complexes; resumable")
+pending("B6", "stemmap.sweep: ClusterOne + MCL over thresholds x inflations; clique precision/recall vs train complexes; resumable", "10. Threshold sweep")
 
 md("# Stage 3 — Final map")
 md("### 11. Pick a high-precision and a high-recall clustering")
-pending("B6", "stemmap.selection: precision-vs-recall plot, Pareto front, F-beta picks")
+pending("B6", "stemmap.selection: precision-vs-recall plot, Pareto front, F-beta picks", "11. Pick clusterings")
 md("### 12. Final map")
-pending("B7", "stemmap.final_map: union, size filter, IDs, gene names; test evaluation")
+pending("B7", "stemmap.final_map: union, size filter, IDs, gene names; test evaluation", "12. Final map")
 md("### 13. Cytoscape tables and exports")
-pending("B7", "stemmap.final_map: edge and node tables; .pairsWprob exports")
+pending("B7", "stemmap.final_map: edge and node tables; .pairsWprob exports", "13. Cytoscape tables and exports")
 md("### 14. Outputs")
-pending("B7", "zip of all outputs + run_config.json")
+pending("B7", "zip of all outputs + run_config.json", "14. Outputs")
+
+
+def check_syntax():
+    """Compile every code cell (IPython % / ! lines skipped) so a broken cell fails here, not on Colab."""
+    for k, c in enumerate(cells):
+        if c.cell_type == "code":
+            src = "\n".join("" if ln.lstrip().startswith(("%", "!")) else ln for ln in c.source.splitlines())
+            compile(src, f"<cell {k}>", "exec")
 
 
 def main():
+    check_syntax()
     nb = nbf.v4.new_notebook()
     nb["cells"] = cells
     nb["metadata"] = {

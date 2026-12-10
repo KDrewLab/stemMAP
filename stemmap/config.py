@@ -35,6 +35,13 @@ PUBLISHED_THRESHOLD_FRACTIONS = {
     0.6: 0.071881, 0.5: 0.153039, 0.4: 0.257044, 0.3: 0.420415, 0.2: 0.657911, 0.1: 1.0,
 }
 
+#: Default sweep (decided 2026-12-08, arajar4): 12 of the 21 published thresholds, as fractions of the >= 0.1 network.
+#: Kept: both published picks (0.987 = ii52, 0.8 = ii1058), the best 2024 F0.5 (0.986) and F2 (0.8, 0.95, 0.7, 0.6, 0.5)
+#: thresholds, and the whole network (0.1); dropped near-duplicates (0.985-0.981, 0.96, 0.93, 0.91) and 0.3 / 0.2, where
+#: the 2024 clique precision / recall had flattened.
+DEFAULT_SWEEP_SCORES_2024 = [0.987, 0.986, 0.984, 0.98, 0.95, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.1]
+DEFAULT_SWEEP_FRACTIONS = [PUBLISHED_THRESHOLD_FRACTIONS[t] for t in DEFAULT_SWEEP_SCORES_2024]
+
 #: Public Google Drive files (folder ``colab_complex_map_starter_files``), verified byte-identical
 #: to the originals on /stor (DECISIONS 1.7).
 STEMMAP_DRIVE_IDS = {
@@ -98,7 +105,9 @@ DEFAULTS = {
     "poisson_iterations": 100,
     "feature_matrix": None,             # optional pre-built matrix (path or URL)
     # benchmark
+    "benchmark_source": "humap3",       # 'humap3' (hu.MAP 3.0 benchmark, human IDs, mapped) | 'own_pairs' (your own pair files)
     "benchmark_pair_files": None,       # None = hu.MAP 3.0 website files; else {train_pos, train_neg, test_pos, test_neg}
+    "pairs_are_human": False,           # own_pairs only: True = the files use human IDs and are mapped like hu.MAP 3.0
     "benchmark_complex_files": None,    # None = hu.MAP 3.0 website files; else {train, test}
     "n_train_negatives": 10000,         # subsampled in human, before mapping
     "min_avg_corr": 0.1,                # training-positive filter
@@ -112,11 +121,12 @@ DEFAULTS = {
     "predict_chunk_rows": None,         # set by runtime profile
     # clustering
     "network_min_score": 0.1,
-    "sweep_thresholds": None,           # None = from published fractions
+    "sweep_fractions": list(DEFAULT_SWEEP_FRACTIONS),  # share of the >= network_min_score network kept per threshold
+    "sweep_thresholds": None,           # explicit score thresholds; when set, used instead of sweep_fractions
     "clusterone_density": 0.35,
     "clusterone_max_overlap": 0.8,
     "mcl_inflations": [1.2, 2, 5],
-    "clustering_combinations": None,    # extra explicit (threshold, density, overlap, inflation)
+    "clustering_combinations": None,    # extra runs: (score, density, overlap, inflation) or dict with 'fraction' or 'threshold'
     "trim2threshold": True,
     "clique_samples": 10000,
     # selection and final map
@@ -153,15 +163,22 @@ PRESETS = {
         "mapping_file": f"drive:{STEMMAP_DRIVE_IDS['mapping']}",
         "feature_matrix": STEMMAP_HF_FEATURE_MATRIX,
         "benchmark_pair_files": {k: f"drive:{v}" for k, v in STEMMAP_DRIVE_IDS["benchmark"].items()},
-        "sweep_thresholds": sorted(PUBLISHED_THRESHOLD_FRACTIONS, reverse=True),
+        # thresholds stay fractions: the notebook trains a new model, whose scores are on a different scale (B5)
         "mcl_inflations": [1.2, 3, 7],
-        "clustering_combinations": [(0.987, 0.35, 0.7, 7)],   # exact ii52
+        "clustering_combinations": [   # ii52's setting (max overlap 0.7), at ii52's fraction of the network
+            {"fraction": PUBLISHED_THRESHOLD_FRACTIONS[0.987], "density": 0.35, "overlap": 0.7, "inflation": 7}],
         "id_prefix": "stemMAP",
     },
 }
 
+PAIR_SETS = ("train_pos", "train_neg", "test_pos", "test_neg")
+
+#: Labels of the notebook's form dropdowns -> setting values.
+FORM_BENCHMARK_SOURCES = {"hu.MAP 3.0 (default)": "humap3", "My own pairs": "own_pairs"}
+
 _CHOICES = {
     "preset": set(PRESETS),
+    "benchmark_source": {"humap3", "own_pairs"},
     "runtime_profile": set(RUNTIME_PROFILES),
     "resume_from": {None, "model", "clustering", "final"},
 }
@@ -211,8 +228,24 @@ def validate(cfg: dict) -> None:
     if not cfg["min_train_positives"] <= cfg["good_train_positives"]:
         raise ValueError("min_train_positives must be <= good_train_positives")
     for combo in cfg["clustering_combinations"] or []:
-        if len(combo) != 4:
-            raise ValueError("each clustering combination is (threshold, density, overlap, inflation)")
+        if isinstance(combo, dict):
+            ok = (len({"fraction", "threshold"} & set(combo)) == 1
+                  and {"density", "overlap", "inflation"} <= set(combo) <= {"fraction", "threshold", "density", "overlap", "inflation"})
+        else:
+            ok = len(combo) == 4
+        if not ok:
+            raise ValueError("each clustering combination is (threshold, density, overlap, inflation) or a dict with "
+                             "density, overlap, inflation and exactly one of fraction / threshold")
+    if cfg["benchmark_source"] == "own_pairs":
+        files = cfg["benchmark_pair_files"] or {}
+        missing = [k for k in PAIR_SETS if not files.get(k)]
+        if missing:
+            raise ValueError(f"benchmark_source='own_pairs' needs all four pair files; missing: {missing}")
+    fr = cfg["sweep_fractions"]
+    if cfg["sweep_thresholds"] is None and (not fr or not all(0 < f <= 1 for f in fr)):
+        raise ValueError("sweep_fractions must be a non-empty list of values in (0, 1]")
+    if cfg["sweep_thresholds"] is not None and not cfg["sweep_thresholds"]:
+        raise ValueError("sweep_thresholds must be None or a non-empty list of scores")
 
 
 def package_versions(names=("stemmap", "protein_complex_maps", "autogluon.tabular", "numpy", "pandas", "scipy", "pyarrow")) -> dict:
@@ -241,10 +274,100 @@ def summary(cfg: dict) -> str:
     lines.append(f"elution files: {n}  species_taxid: {cfg['species_taxid']}  min_psms: {cfg['min_psms']}  "
                  f"poisson_iterations: {cfg['poisson_iterations']}")
     thr = cfg["sweep_thresholds"]
-    lines.append(f"sweep: {'published fractions' if thr is None else f'{len(thr)} thresholds'} x "
+    what = f"{len(cfg['sweep_fractions'])} network fractions" if thr is None else f"{len(thr)} score thresholds"
+    lines.append(f"sweep: {what} x "
                  f"inflations {cfg['mcl_inflations']}  (ClusterOne density {cfg['clusterone_density']}, "
                  f"overlap {cfg['clusterone_max_overlap']})" +
                  (f" + {len(cfg['clustering_combinations'])} extra combination(s)" if cfg["clustering_combinations"] else ""))
     lines.append(f"model: {len(cfg['base_models'])} base models, holdout_frac {cfg['holdout_frac']}, "
                  f"time limit {cfg['autogluon_time_limit']} s")
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------------------------
+# Notebook form fields -> settings
+# --------------------------------------------------------------------------------------------
+
+def _split(text) -> list:
+    """Comma / newline separated text -> list of non-empty stripped strings."""
+    if text is None:
+        return []
+    return [x.strip() for x in str(text).replace("\n", ",").split(",") if x.strip()]
+
+
+def _numbers(text, kind, name) -> list:
+    out = []
+    for x in _split(text):
+        try:
+            out.append(kind(x))
+        except ValueError:
+            raise ValueError(f"{name}: {x!r} is not a valid number (expected comma-separated numbers)") from None
+    return out
+
+
+def form_overrides(*, elut_files="", experiment_names="", species_taxid="", mapping_file="",
+                   min_psms=None, poisson_iterations=None,
+                   benchmark_source="hu.MAP 3.0 (default)", pairs_are_human=False,
+                   train_positives="", train_negatives="", test_positives="", test_negatives="",
+                   n_train_negatives=None, min_avg_corr=None,
+                   mcl_inflations="", sweep_fractions="",
+                   feature_matrix="", other_settings="",
+                   resume_from="none", override_compatibility=False, seed=None) -> dict:
+    """Turn the notebook's form fields into ``make_config`` overrides.
+
+    Text fields left empty are not passed, so the preset (or default) value is kept. Lists are comma-separated.
+    ``other_settings``: any other setting as a Python dict literal, e.g. ``{"holdout_frac": 0.2}`` (applied last).
+    """
+    o = {}
+    if _split(elut_files):
+        o["elut_files"] = _split(elut_files)
+    if _split(experiment_names):
+        o["experiment_names"] = _split(experiment_names)
+    if str(species_taxid).strip():
+        try:
+            o["species_taxid"] = int(str(species_taxid).strip())
+        except ValueError:
+            raise ValueError(f"species_taxid must be an NCBI taxonomy number (e.g. 10090), got {species_taxid!r}") from None
+    if str(mapping_file).strip():
+        o["mapping_file"] = str(mapping_file).strip()
+    for key, val in (("min_psms", min_psms), ("poisson_iterations", poisson_iterations),
+                     ("n_train_negatives", n_train_negatives), ("seed", seed)):
+        if val is not None:
+            o[key] = int(val)
+    if min_avg_corr is not None:
+        o["min_avg_corr"] = float(min_avg_corr)
+    if benchmark_source not in FORM_BENCHMARK_SOURCES:
+        raise ValueError(f"benchmark_source must be one of {list(FORM_BENCHMARK_SOURCES)}, got {benchmark_source!r}")
+    source = FORM_BENCHMARK_SOURCES[benchmark_source]
+    if source == "own_pairs":
+        o["benchmark_source"] = "own_pairs"
+        o["benchmark_pair_files"] = {k: str(v).strip() for k, v in zip(PAIR_SETS, (train_positives, train_negatives,
+                                                                                  test_positives, test_negatives))}
+        o["pairs_are_human"] = bool(pairs_are_human)
+    if _split(mcl_inflations):
+        o["mcl_inflations"] = _numbers(mcl_inflations, float, "mcl_inflations")
+    if _split(sweep_fractions):
+        o["sweep_fractions"] = _numbers(sweep_fractions, float, "sweep_fractions")
+    if str(feature_matrix).strip():
+        o["feature_matrix"] = str(feature_matrix).strip()
+    if str(other_settings).strip():
+        import ast
+        try:
+            extra = ast.literal_eval(str(other_settings).strip())
+        except (ValueError, SyntaxError):
+            raise ValueError(f"other_settings must be a Python dict, e.g. {{'holdout_frac': 0.2}}; got {other_settings!r}") from None
+        if not isinstance(extra, dict):
+            raise ValueError("other_settings must be a Python dict, e.g. {'holdout_frac': 0.2}")
+        o.update(extra)
+    o.setdefault("resume_from", None if str(resume_from).lower() in ("", "none") else str(resume_from))
+    o.setdefault("override_compatibility", bool(override_compatibility))
+    return o
+
+
+def from_form(*, preset="custom", runtime_profile="free", run_folder="", **fields) -> dict:
+    """Build the settings from the notebook's Config form (see ``form_overrides``)."""
+    if not str(run_folder).strip():
+        raise ValueError("run_folder is empty: give a folder on Google Drive, e.g. /content/drive/MyDrive/complex_map_runs/my_run")
+    return make_config(preset=preset, runtime_profile=runtime_profile, run_folder=str(run_folder).strip(),
+                       **form_overrides(**fields))
+
