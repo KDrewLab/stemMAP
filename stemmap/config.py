@@ -236,6 +236,7 @@ def validate(cfg: dict) -> None:
         if not ok:
             raise ValueError("each clustering combination is (threshold, density, overlap, inflation) or a dict with "
                              "density, overlap, inflation and exactly one of fraction / threshold")
+    _check_custom_inputs(cfg)
     if cfg["benchmark_source"] == "own_pairs":
         files = cfg["benchmark_pair_files"] or {}
         missing = [k for k in PAIR_SETS if not files.get(k)]
@@ -246,6 +247,21 @@ def validate(cfg: dict) -> None:
         raise ValueError("sweep_fractions must be a non-empty list of values in (0, 1]")
     if cfg["sweep_thresholds"] is not None and not cfg["sweep_thresholds"]:
         raise ValueError("sweep_thresholds must be None or a non-empty list of scores")
+
+
+def _check_custom_inputs(cfg: dict) -> None:
+    """preset 'custom': stop if pre-filled stem.MAP inputs would silently replace the user's own (form is pre-filled)."""
+    if cfg["preset"] != "custom":
+        return
+    repro = PRESETS["reproduce_stemMAP"]
+    if cfg["feature_matrix"] == repro["feature_matrix"] and cfg["elut_files"] != repro["elut_files"]:
+        raise ValueError("feature_matrix is still the published stem.MAP feature matrix, but elut_files are your own files: "
+                         "the features would come from stem.MAP, not from your data. Clear feature_matrix in the Config form "
+                         "(features are then computed from your elution files).")
+    if cfg["mapping_file"] == repro["mapping_file"] and cfg["species_taxid"] != repro["species_taxid"]:
+        raise ValueError(f"mapping_file is still the stem.MAP human-mouse ortholog table, but species_taxid is "
+                         f"{cfg['species_taxid']}: clear mapping_file in the Config form (the ortholog table for your species "
+                         f"is then downloaded from InParanoiDB).")
 
 
 def package_versions(names=("stemmap", "protein_complex_maps", "autogluon.tabular", "numpy", "pandas", "scipy", "pyarrow")) -> dict:

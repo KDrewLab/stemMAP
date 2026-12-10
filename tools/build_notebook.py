@@ -86,21 +86,52 @@ drive.mount("/content/drive")
 """, "Mount Google Drive")
 
 md("""
+## Using your own input files
+
+**1. Put your files on Google Drive**
+- Upload your elution files (and, if you have them, your train/test pair files) to a folder in your Google Drive,
+  e.g. `My Drive/complex_map_inputs/` (drive.google.com → New → File upload).
+- Files someone **shared with you**: in Drive, right-click → *Organize* → *Add shortcut* → choose a folder in My Drive (otherwise
+  Colab cannot see them).
+
+**2. Get each file's path in Colab**
+- Run the **Mount Google Drive** cell above and allow access.
+- Open the **Files** panel (folder icon in the left sidebar) → `drive` → `MyDrive` → your folder.
+- Right-click a file → **Copy path**. It looks like `/content/drive/MyDrive/complex_map_inputs/exp1.elut`.
+- Paths are case-sensitive and spaces are fine; shared drives are under `/content/drive/Shareddrives/<drive name>/`.
+- To list a folder: `!ls "/content/drive/MyDrive/complex_map_inputs"` in a new code cell.
+
+**3. Fill in the Config form below**
+- `preset` → **custom**.
+- `run_folder` → a Drive folder for the outputs, e.g. `/content/drive/MyDrive/complex_map_runs/my_run` (created if missing).
+- `elut_files` → your copied paths, **comma-separated**.
+- `experiment_names` → one short name per file, same order (or empty: names are taken from the file names).
+- `species_taxid` → NCBI taxonomy ID of your species (10090 mouse, 9606 human, …).
+- `mapping_file` → **clear it** (the ortholog table for your species is downloaded; not needed for human).
+- `feature_matrix` → **clear it** (features are computed from your elution files).
+- Benchmark → keep `hu.MAP 3.0` (pre-filled stem.MAP pair files, or clear all four boxes for the hu.MAP 3.0 website files),
+  **or** choose `My own pairs` and paste the paths of your four pair files (tick `pairs_are_human` if they use human UniProt IDs).
+- Everything else can stay at the stem.MAP defaults. Then run the Config cell and the cells below (Runtime → Run all).
+
+**File formats**
+- Elution file: tab-separated; first column protein IDs (UniProt accessions), then one column of PSM counts per fraction.
+- Pair file: two protein IDs per line (tab or space separated), one pair per line.
+
+The Config cell stops with a clear message if `feature_matrix` or `mapping_file` still hold the stem.MAP values while your own
+files (or another species) are given.
+""")
+
+md("""
 ## 1. Config
 
 The form is **pre-filled with the stem.MAP reproduction inputs** (`preset = reproduce_stemMAP`): to reproduce stem.MAP, only set
-`run_folder` (a folder on your Google Drive) and run the cell.
-
-**Your own data:** choose `preset = custom` and **replace** the pre-filled values — at least `elut_files`, `experiment_names`,
-`species_taxid` (9606 = human) and `run_folder`; clear `mapping_file` and `feature_matrix` (then the mapping is downloaded and the
-features are computed from your files). Lists are **comma-separated**; an empty box uses the default. Files can be Drive paths
-(`/content/drive/MyDrive/...`), URLs or public Drive IDs (`drive:<id>`).
+`run_folder` (a folder on your Google Drive) and run the cell. **For your own data**, follow *Using your own input files* above.
 
 **Benchmark.** `hu.MAP 3.0`: the four pair boxes hold human-ID pair files that are mapped to your species (pre-filled: the stem.MAP
-files); clear all four to use the hu.MAP 3.0 website files. `My own pairs`: your four pair files (two protein IDs per line, in **your
-species' IDs**; tick `pairs_are_human` if they use human UniProt IDs). Because the model's prior features come from hu.MAP 3.0, your
-**test** pairs that are hu.MAP 3.0 **training** pairs and your **training** pairs that are hu.MAP 3.0 **test** pairs are removed
-(hu.MAP 3.0 positives and negatives; counts shown in step 5).
+files); clear all four to use the hu.MAP 3.0 website files. `My own pairs`: your four pair files (in **your species' IDs**; tick
+`pairs_are_human` for human UniProt IDs). Because the model's prior features come from hu.MAP 3.0, your **test** pairs that are
+hu.MAP 3.0 **training** pairs and your **training** pairs that are hu.MAP 3.0 **test** pairs are removed (hu.MAP 3.0 positives and
+negatives; counts shown in step 5).
 
 `other_settings` takes any other setting as a Python dict, e.g. `{"holdout_frac": 0.2, "clique_samples": 5000}`. Two settings come
 only from the reproduce preset: the extra ii52 clustering combination and the `stemMAP` ID prefix.

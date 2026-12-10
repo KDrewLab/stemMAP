@@ -153,3 +153,18 @@ def test_humap3_pair_boxes_all_or_none():
     assert cfg["benchmark_pair_files"] is None
     with pytest.raises(ValueError, match="all four"):
         config.from_form(run_folder="/tmp/r", train_positives="a.txt")
+
+
+def test_custom_with_stemmap_feature_matrix_or_mapping_is_stopped():
+    import pytest
+    from stemmap import config
+    d = config.form_defaults()
+    own = dict(d, preset="custom", elut_files="/content/drive/MyDrive/x/a.elut", experiment_names="a")
+    with pytest.raises(ValueError, match="feature_matrix is still"):
+        config.from_form(run_folder="/tmp/r", **own)
+    ok = config.from_form(run_folder="/tmp/r", **dict(own, feature_matrix="", mapping_file=""))
+    assert ok["feature_matrix"] is None and ok["mapping_file"] is None
+    with pytest.raises(ValueError, match="mapping_file is still"):
+        config.from_form(run_folder="/tmp/r", **dict(own, feature_matrix="", species_taxid="7227"))
+    config.from_form(run_folder="/tmp/r", **dict(own, feature_matrix=""))                      # mouse + mouse mapping: fine
+    config.from_form(run_folder="/tmp/r", **dict(d, preset="custom"))                          # all stem.MAP inputs: allowed (warning only)
