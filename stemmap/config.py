@@ -339,11 +339,18 @@ def form_overrides(*, elut_files="", experiment_names="", species_taxid="", mapp
     if benchmark_source not in FORM_BENCHMARK_SOURCES:
         raise ValueError(f"benchmark_source must be one of {list(FORM_BENCHMARK_SOURCES)}, got {benchmark_source!r}")
     source = FORM_BENCHMARK_SOURCES[benchmark_source]
+    pair_files = {k: str(v).strip() for k, v in zip(PAIR_SETS, (train_positives, train_negatives, test_positives, test_negatives))}
     if source == "own_pairs":
         o["benchmark_source"] = "own_pairs"
-        o["benchmark_pair_files"] = {k: str(v).strip() for k, v in zip(PAIR_SETS, (train_positives, train_negatives,
-                                                                                  test_positives, test_negatives))}
+        o["benchmark_pair_files"] = pair_files
         o["pairs_are_human"] = bool(pairs_are_human)
+    elif any(pair_files.values()):
+        # hu.MAP 3.0 benchmark from given human-ID files (e.g. the stem.MAP files); empty boxes = hu.MAP 3.0 website files
+        missing = [k for k, v in pair_files.items() if not v]
+        if missing:
+            raise ValueError(f"hu.MAP 3.0 benchmark: give all four pair files or leave all four empty (website files); "
+                             f"missing: {missing}")
+        o["benchmark_pair_files"] = pair_files
     if _split(mcl_inflations):
         o["mcl_inflations"] = _numbers(mcl_inflations, float, "mcl_inflations")
     if _split(sweep_fractions):
@@ -370,4 +377,30 @@ def from_form(*, preset="custom", runtime_profile="free", run_folder="", **field
         raise ValueError("run_folder is empty: give a folder on Google Drive, e.g. /content/drive/MyDrive/complex_map_runs/my_run")
     return make_config(preset=preset, runtime_profile=runtime_profile, run_folder=str(run_folder).strip(),
                        **form_overrides(**fields))
+
+
+def form_defaults() -> dict:
+    """Values the notebook's Config form is pre-filled with: the stem.MAP reproduction inputs (preset reproduce_stemMAP)."""
+    p = PRESETS["reproduce_stemMAP"]
+    pairs = p["benchmark_pair_files"]
+    return {
+        "preset": "reproduce_stemMAP",
+        "elut_files": ", ".join(p["elut_files"]),
+        "experiment_names": ", ".join(p["experiment_names"]),
+        "species_taxid": str(p["species_taxid"]),
+        "mapping_file": p["mapping_file"],
+        "feature_matrix": p["feature_matrix"],
+        "min_psms": DEFAULTS["min_psms"], "poisson_iterations": DEFAULTS["poisson_iterations"],
+        "benchmark_source": "hu.MAP 3.0 (default)", "pairs_are_human": False,
+        "train_positives": pairs["train_pos"], "train_negatives": pairs["train_neg"],
+        "test_positives": pairs["test_pos"], "test_negatives": pairs["test_neg"],
+        "n_train_negatives": DEFAULTS["n_train_negatives"], "min_avg_corr": DEFAULTS["min_avg_corr"],
+        "mcl_inflations": ", ".join(f"{x:g}" for x in p["mcl_inflations"]), "sweep_fractions": "",
+        "seed": DEFAULTS["seed"], "resume_from": "none", "override_compatibility": False, "other_settings": "",
+    }
+
+
+def uses_stemmap_inputs(cfg: dict) -> bool:
+    """True if a 'custom' run still uses the stem.MAP elution files (the pre-filled form values were not replaced)."""
+    return cfg["preset"] == "custom" and cfg["elut_files"] == PRESETS["reproduce_stemMAP"]["elut_files"]
 

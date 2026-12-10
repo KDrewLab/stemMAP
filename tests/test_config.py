@@ -133,3 +133,23 @@ def test_form_other_settings_and_feature_matrix():
         config.from_form(run_folder="/tmp/r", other_settings="holdout_frac=0.2")
     with pytest.raises(KeyError, match="Unknown"):
         config.from_form(run_folder="/tmp/r", other_settings="{'holdout_fraction': 0.2}")
+
+
+def test_prefilled_form_equals_reproduce_preset():
+    from stemmap import config
+    d = config.form_defaults()
+    cfg = config.from_form(runtime_profile="free", run_folder="/tmp/r", **d)
+    assert cfg == config.make_config(preset="reproduce_stemMAP", runtime_profile="free", run_folder="/tmp/r")
+    assert not config.uses_stemmap_inputs(cfg)
+    custom = config.from_form(runtime_profile="free", run_folder="/tmp/r", **dict(d, preset="custom"))
+    assert config.uses_stemmap_inputs(custom)
+    assert custom["benchmark_pair_files"] == cfg["benchmark_pair_files"] and custom["benchmark_source"] == "humap3"
+
+
+def test_humap3_pair_boxes_all_or_none():
+    import pytest
+    from stemmap import config
+    cfg = config.from_form(run_folder="/tmp/r", train_positives="", train_negatives="", test_positives="", test_negatives="")
+    assert cfg["benchmark_pair_files"] is None
+    with pytest.raises(ValueError, match="all four"):
+        config.from_form(run_folder="/tmp/r", train_positives="a.txt")

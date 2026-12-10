@@ -7,7 +7,15 @@ Cells marked PENDING are filled in as the matching stemmap module is built (B1-B
 
 from pathlib import Path
 
+import json
+import sys
+
 import nbformat as nbf
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from stemmap import config  # noqa: E402  (form defaults = the stem.MAP reproduction inputs)
+
+FORM = config.form_defaults()
 
 REPO = "KDrewLab/stemMAP"
 BRANCH = "colab_notebook"
@@ -24,6 +32,14 @@ def code(text, title):
     """Code cell shown as a Colab form: only the title (and any # @param fields) is visible; double-click shows the code."""
     src = f'# @title {title} {{ display-mode: "form" }}\n' + text.strip("\n")
     cells.append(nbf.v4.new_code_cell(src, metadata={"cellView": "form"}))
+
+
+def fill(text):
+    """Put the Config form's default values (repr of config.form_defaults()) into the {FORM_<key>} placeholders."""
+    for k, v in FORM.items():
+        text = text.replace("{FORM_" + k + "}", json.dumps(v) if isinstance(v, str) else repr(v))   # Colab forms use "..."
+    assert "{FORM_" not in text, "unfilled form placeholder"
+    return text
 
 
 def pending(step, what, title):
@@ -48,7 +64,8 @@ following the stem.MAP methods (bioRxiv 10.64898/2026.11.04.764359):
 The code of each cell is hidden; double-click a cell (or "Show code") to see it. All outputs go to a run folder on
 Google Drive, so a disconnected session can resume (`resume_from`).
 
-To reproduce stem.MAP, choose `preset = reproduce_stemMAP` in the Config form — inputs are fetched from public sources.
+The Config form is **pre-filled to reproduce stem.MAP** (inputs fetched from public sources): set `run_folder` and run.
+For your own data, choose `preset = custom` and replace the pre-filled inputs.
 """)
 
 md("## 0. Setup")
@@ -71,51 +88,55 @@ drive.mount("/content/drive")
 md("""
 ## 1. Config
 
-Fill in the form on the right, then run the cell. Lists (files, names, inflations) are **comma-separated**.
-**Empty fields keep the preset's value**: with `preset = reproduce_stemMAP` everything is filled in from the stem.MAP
-inputs, so only `run_folder` is needed. Files can be Drive paths (`/content/drive/MyDrive/...`), URLs or public Drive IDs
-(`drive:<id>`).
+The form is **pre-filled with the stem.MAP reproduction inputs** (`preset = reproduce_stemMAP`): to reproduce stem.MAP, only set
+`run_folder` (a folder on your Google Drive) and run the cell.
 
-**Benchmark.** By default the labelled pairs come from the hu.MAP 3.0 Complex Portal benchmark (human, mapped to your
-species). Choose `My own pairs` to give your own four pair files (two protein IDs per line, in **your species' IDs**;
-tick `pairs_are_human` if they use human UniProt IDs and should be mapped like hu.MAP 3.0). Because the model's prior
-features come from hu.MAP 3.0, your **test** pairs that are hu.MAP 3.0 **training** pairs and your **training** pairs
-that are hu.MAP 3.0 **test** pairs are removed (positives and negatives of hu.MAP 3.0; the counts are shown in step 5).
+**Your own data:** choose `preset = custom` and **replace** the pre-filled values — at least `elut_files`, `experiment_names`,
+`species_taxid` (9606 = human) and `run_folder`; clear `mapping_file` and `feature_matrix` (then the mapping is downloaded and the
+features are computed from your files). Lists are **comma-separated**; an empty box uses the default. Files can be Drive paths
+(`/content/drive/MyDrive/...`), URLs or public Drive IDs (`drive:<id>`).
 
-`other_settings` takes any other setting as a Python dict, e.g. `{"holdout_frac": 0.2, "clique_samples": 5000}`.
+**Benchmark.** `hu.MAP 3.0`: the four pair boxes hold human-ID pair files that are mapped to your species (pre-filled: the stem.MAP
+files); clear all four to use the hu.MAP 3.0 website files. `My own pairs`: your four pair files (two protein IDs per line, in **your
+species' IDs**; tick `pairs_are_human` if they use human UniProt IDs). Because the model's prior features come from hu.MAP 3.0, your
+**test** pairs that are hu.MAP 3.0 **training** pairs and your **training** pairs that are hu.MAP 3.0 **test** pairs are removed
+(hu.MAP 3.0 positives and negatives; counts shown in step 5).
+
+`other_settings` takes any other setting as a Python dict, e.g. `{"holdout_frac": 0.2, "clique_samples": 5000}`. Two settings come
+only from the reproduce preset: the extra ii52 clustering combination and the `stemMAP` ID prefix.
 """)
-code("""
+code(fill("""
 # @markdown ### Run
-preset = "custom"  # @param ["custom", "reproduce_stemMAP"]
+preset = {FORM_preset}  # @param ["custom", "reproduce_stemMAP"]
 runtime_profile = "free"  # @param ["free", "pro"]
 run_folder = "/content/drive/MyDrive/complex_map_runs/my_run"  # @param {type:"string"}
 # @markdown ### Elution data
-elut_files = ""  # @param {type:"string"}
-experiment_names = ""  # @param {type:"string"}
-species_taxid = ""  # @param {type:"string"}
-# @markdown <small>empty = mouse (10090); 9606 = human (no ortholog mapping)</small>
-mapping_file = ""  # @param {type:"string"}
-feature_matrix = ""  # @param {type:"string"}
-min_psms = 2  # @param {type:"integer"}
-poisson_iterations = 100  # @param {type:"integer"}
+elut_files = {FORM_elut_files}  # @param {type:"string"}
+experiment_names = {FORM_experiment_names}  # @param {type:"string"}
+species_taxid = {FORM_species_taxid}  # @param {type:"string"}
+# @markdown <small>10090 = mouse; 9606 = human (no ortholog mapping)</small>
+mapping_file = {FORM_mapping_file}  # @param {type:"string"}
+feature_matrix = {FORM_feature_matrix}  # @param {type:"string"}
+min_psms = {FORM_min_psms}  # @param {type:"integer"}
+poisson_iterations = {FORM_poisson_iterations}  # @param {type:"integer"}
 # @markdown ### Benchmark
-benchmark_source = "hu.MAP 3.0 (default)"  # @param ["hu.MAP 3.0 (default)", "My own pairs"]
-# @markdown <small>My own pairs only:</small>
-train_positives = ""  # @param {type:"string"}
-train_negatives = ""  # @param {type:"string"}
-test_positives = ""  # @param {type:"string"}
-test_negatives = ""  # @param {type:"string"}
-pairs_are_human = False  # @param {type:"boolean"}
-n_train_negatives = 10000  # @param {type:"integer"}
-min_avg_corr = 0.1  # @param {type:"number"}
+benchmark_source = {FORM_benchmark_source}  # @param ["hu.MAP 3.0 (default)", "My own pairs"]
+# @markdown <small>Pair files — hu.MAP 3.0: human-ID files, mapped (pre-filled: stem.MAP files; clear all four = hu.MAP 3.0 website files). My own pairs: your files.</small>
+train_positives = {FORM_train_positives}  # @param {type:"string"}
+train_negatives = {FORM_train_negatives}  # @param {type:"string"}
+test_positives = {FORM_test_positives}  # @param {type:"string"}
+test_negatives = {FORM_test_negatives}  # @param {type:"string"}
+pairs_are_human = {FORM_pairs_are_human}  # @param {type:"boolean"}
+n_train_negatives = {FORM_n_train_negatives}  # @param {type:"integer"}
+min_avg_corr = {FORM_min_avg_corr}  # @param {type:"number"}
 # @markdown ### Clustering
-mcl_inflations = ""  # @param {type:"string"}
-sweep_fractions = ""  # @param {type:"string"}
+mcl_inflations = {FORM_mcl_inflations}  # @param {type:"string"}
+sweep_fractions = {FORM_sweep_fractions}  # @param {type:"string"}
 # @markdown ### Run control
-seed = 42  # @param {type:"integer"}
-resume_from = "none"  # @param ["none", "model", "clustering", "final"]
-override_compatibility = False  # @param {type:"boolean"}
-other_settings = ""  # @param {type:"string"}
+seed = {FORM_seed}  # @param {type:"integer"}
+resume_from = {FORM_resume_from}  # @param ["none", "model", "clustering", "final"]
+override_compatibility = {FORM_override_compatibility}  # @param {type:"boolean"}
+other_settings = {FORM_other_settings}  # @param {type:"string"}
 
 from stemmap import config
 
@@ -129,9 +150,11 @@ cfg = config.from_form(
     n_train_negatives=n_train_negatives, min_avg_corr=min_avg_corr,
     mcl_inflations=mcl_inflations, sweep_fractions=sweep_fractions,
     seed=seed, resume_from=resume_from, override_compatibility=override_compatibility, other_settings=other_settings)
+if config.uses_stemmap_inputs(cfg):
+    print("WARNING: preset is 'custom' but elut_files are still the stem.MAP files - replace the pre-filled values with your inputs.")
 print(config.summary(cfg))
 print("saved:", config.save_run_config(cfg, run_folder))
-""", "1. Config — fill in the fields, then run")
+"""), "1. Config — pre-filled for stem.MAP; set run_folder, then run")
 
 md("""
 ## 2. Load elution files
