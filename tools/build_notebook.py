@@ -113,9 +113,49 @@ md("""
   **or** choose `My own pairs` and paste the paths of your four pair files (tick `pairs_are_human` if they use human UniProt IDs).
 - Everything else can stay at the stem.MAP defaults. Then run the Config cell and the cells below (Runtime → Run all).
 
-**File formats**
-- Elution file: tab-separated; first column protein IDs (UniProt accessions), then one column of PSM counts per fraction.
-- Pair file: two protein IDs per line (tab or space separated), one pair per line.
+**File formats** (protein IDs are always **UniProt accessions**, e.g. `Q8WZ42`; they link your data to the ortholog table, hu.MAP 3.0
+and the benchmark)
+
+*Elution file* — required, one file per experiment
+- Plain text, **tab-separated** (any extension, e.g. `.elut`, `.tsv`, `.txt`).
+- **Header row**: first cell empty (or any label, ignored), then one name per fraction.
+- **First column**: protein ID, one row per protein, no duplicates. No other index column.
+- **Other columns**: PSM (spectral) counts per fraction, in elution order; numbers >= 0, no empty cells (use 0); at least 2 fractions.
+- Optional text columns named `Gene_Name`, `GeneName`, `Gene`, `gene_name`, `genenames`, `Protein_Name` or `Description` are ignored;
+  any other text column stops the run.
+
+```
+<TAB>frac_01<TAB>frac_02<TAB>frac_03<TAB>...
+A0A087WPF7<TAB>1<TAB>0<TAB>2<TAB>...
+P62334<TAB>0<TAB>5<TAB>11<TAB>...
+```
+
+*Pair files* — optional (benchmark), four files: train positives, train negatives, test positives, test negatives
+- Plain text, **no header row**, one pair per line: two protein IDs separated by a tab or a space (extra columns are ignored).
+- `hu.MAP 3.0` boxes: human IDs. `My own pairs`: your species' IDs (or human IDs with `pairs_are_human` ticked).
+- Order within a pair does not matter; duplicate pairs are removed.
+
+```
+Q8C2Q3<TAB>O70133
+Q9JKY5 Q8VD75
+```
+
+*Ortholog mapping file* (`mapping_file`) — optional; normally left empty (downloaded from InParanoiDB)
+- **CSV** (comma-separated) with header `Group-id,Human_id,<Species>_id`; the last column is your species' ID.
+- One row per one-to-one ortholog pair: each human ID and each target ID appears once. An unnamed index column is ignored.
+
+```
+Group-id,Human_id,Mouse_id
+1,Q8WZ42,A2ASS6
+```
+
+*Feature matrix* (`feature_matrix`) — optional; normally left empty (computed from your elution files)
+- **Parquet** file, one row per protein pair: column `ID` = the two protein IDs separated by one space (`P12345 Q67890`), plus one
+  column per experiment named `pearsonR_<experiment>`; other columns are ignored.
+
+*Benchmark complexes* — optional, via `other_settings`; default = the hu.MAP 3.0 train/test complexes
+- Plain text, one complex per line, **human** protein IDs separated by spaces:
+  `other_settings = {"benchmark_complex_files": {"train": "<path>", "test": "<path>"}}`.
 
 The Config cell stops with a clear message if `feature_matrix` or `mapping_file` still hold the stem.MAP values while your own
 files (or another species) are given.
