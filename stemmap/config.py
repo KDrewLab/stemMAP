@@ -78,7 +78,7 @@ STEMMAP_REFERENCE = {
         "ii1058": {"threshold": 0.8, "density": 0.35, "overlap": 0.8, "inflation": 1.2,
                    "precision": 0.35906, "recall": 0.37049, "clusters": 3198, "proteins": 8771},
     },
-    "final_map": {"complexes": 3986, "proteins": 8839, "test_precision": 0.44, "test_recall": 0.39},
+    "final_map": {"complexes": 3986, "proteins": 8616, "test_precision": 0.44, "test_recall": 0.39},
     "benchmark_counts": {
         "mapped": {"train_pos": 2767, "train_neg": 9753, "test_pos": 2782, "test_neg": 237820},
         "in_matrix": {"train_pos": 2487, "train_neg": 8827, "test_pos": 2519, "test_neg": 216523},
