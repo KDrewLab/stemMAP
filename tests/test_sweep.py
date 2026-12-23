@@ -55,7 +55,7 @@ def test_plan_fractions_thresholds_and_extras():
 def test_reproduce_preset_plan_size():
     s = np.linspace(1.0, 0.1, 100000)
     p = sweep.plan(s, config.make_config(preset="reproduce_stemMAP"))
-    assert len(p) == 12 * 3 + 1          # 12 fractions x inflations 1.2 / 3 / 7 + ii52's setting
+    assert len(p) == 9 * 3 + 1           # 9 fractions x inflations 1.2 / 3 / 7 + ii52's setting
 
 
 def test_write_threshold_network(tmp_path):

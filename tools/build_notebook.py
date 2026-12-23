@@ -201,6 +201,7 @@ pairs_are_human = {FORM_pairs_are_human}  # @param {type:"boolean"}
 n_train_negatives = {FORM_n_train_negatives}  # @param {type:"integer"}
 min_avg_corr = {FORM_min_avg_corr}  # @param {type:"number"}
 # @markdown ### Clustering
+# @markdown <small>The network holds the pairs with score >= 0.1. Empty sweep_fractions = the default sweep: 9 thresholds covering the top 0.17 % to 7.2 % of that network. To also cluster larger networks, list your own fractions up to 1.0 (= the whole >= 0.1 network); see section 10.</small>
 mcl_inflations = {FORM_mcl_inflations}  # @param {type:"string"}
 sweep_fractions = {FORM_sweep_fractions}  # @param {type:"string"}
 # @markdown ### Run control
@@ -521,12 +522,108 @@ pd.Series(scores).describe(percentiles=[0.5, 0.9, 0.99, 0.999]).to_frame("score"
 """, "9. Predict all pairs and write the network")
 
 md("# Stage 2 — Clustering")
-md("### 10. Threshold sweep")
-pending("B6", "stemmap.sweep: ClusterOne + MCL over thresholds x inflations; clique precision/recall vs train complexes; resumable", "10. Threshold sweep")
+md("""
+### 10. Threshold sweep
+
+Each run clusters the network with ClusterOne + MCL (two-stage) and scores the clusters against the **training** complexes
+(weighted clique precision and recall, seeded so the numbers repeat).
+
+- **Network:** the pairs with score >= 0.1 (`network_min_score`) from step 9.
+- **Thresholds** are set as fractions of that network (`sweep_fractions`): each fraction keeps that share of the
+  highest-scoring pairs, so the sweep fits any model's score scale. Each threshold is run with every MCL inflation
+  (`mcl_inflations`), plus any `clustering_combinations`.
+- **Default sweep:** 9 thresholds covering the top 0.17 % to 7.2 % of the network
+  (`0.001695, 0.005357, 0.007747, 0.010221, 0.01581, 0.020008, 0.027324, 0.037753, 0.071881`), with MCL inflations
+  1.2, 3 and 7. On the stem.MAP network, larger networks did not raise recall but took much longer to cluster.
+- **To change it,** set `sweep_fractions` (and `mcl_inflations`) in the Clustering part of the Config form, e.g. add
+  `0.153039, 0.257044, 1.0` to the default list to also cluster the top 15 %, the top 26 % and the whole >= 0.1 network.
+- The table printed first shows each threshold's score cutoff and network size. Large networks take much longer to
+  cluster (about 1 hour for 1.5 million pairs on a fast CPU).
+- **Resumable:** each finished run is saved in `sweep/ii<N>/` on Drive. If the session disconnects, run the cells again
+  and the sweep continues where it stopped.
+""")
+code("""
+import os
+from stemmap import sweep
+
+sweep_dir = run_dir / "sweep"; sweep_dir.mkdir(exist_ok=True)
+net_scores = sweep.read_network_scores(network_path)
+sweep_plan = sweep.plan(net_scores, cfg)
+sweep_plan.to_csv(sweep_dir / "plan.csv", index=False)
+preview = sweep.threshold_table(sweep_plan, len(net_scores))
+print(f"{len(sweep_plan)} clustering runs: {len(preview)} thresholds x MCL inflations {cfg['mcl_inflations']}"
+      f" (+ extra runs from clustering_combinations)")
+print(preview.round(6).to_string(index=False)); print()
+if (preview["n_pairs"] > 1_000_000).any():
+    print("Note: thresholds keeping more than 1 million pairs can take hours each; remove their fractions from "
+          "sweep_fractions to speed the sweep up."); print()
+
+sweep_table = sweep.run_sweep(network_path, sweep_plan, sweep_dir, bench_dir / "train_complexes.txt",
+                              clusterone_jar=os.environ["CLUSTERONE_JAR"], mcl_bin=os.environ["MCL_BIN"],
+                              seed=cfg["seed"], samples=cfg["clique_samples"])
+sweep_cols = ["ii", "threshold", "fraction_kept", "n_pairs", "overlap", "inflation", "clusters", "proteins",
+              "weighted_clique_precision", "weighted_clique_recall"]
+sweep_table[sweep_cols].sort_values("weighted_clique_precision", ascending=False).round(4)
+""", "10. Threshold sweep (ClusterOne + MCL)")
 
 md("# Stage 3 — Final map")
-md("### 11. Pick a high-precision and a high-recall clustering")
-pending("B6", "stemmap.selection: precision-vs-recall plot, Pareto front, F-beta picks", "11. Pick clusterings")
+md("""
+### 11. Pick clusterings
+
+The final map is the union of the clusterings you pick here. Usually that is one **high-precision** clustering and one
+**high-recall** clustering, but you can pick more.
+
+- **Suggestions:** the run with the best F-beta for `beta_precision` (below 1 favours precision) and for `beta_recall`
+  (above 1 favours recall). The top 3 for each are printed; `*` marks runs within 0.01 of the best, which are equally good
+  choices (the score of a single run varies by about that much).
+- **The plot:** every run (hover over a point for its settings), the Pareto front (runs that no other run beats on
+  both precision and recall), the suggestions and your picks. With the stem.MAP inputs, the stem.MAP picks are also shown.
+- **`cluster_picks`:**
+  - leave empty for the preset's picks: the F-beta suggestions, or with `reproduce_stemMAP` the stem.MAP picks
+    (ii52 and ii1058, matched by their settings);
+  - type `auto` for the F-beta suggestions;
+  - or type run numbers from the plot or the table, e.g. `36, 4, 18`.
+- Picks are ordered by precision. In the final map each complex is labelled with the most precise pick it came from
+  (`Complex_confidence` 1 = most precise).
+""")
+code("""
+cluster_picks = ""  # @param {type:"string"}
+beta_precision = 0.5  # @param {type:"number"}
+beta_recall = 2.0  # @param {type:"number"}
+
+from stemmap import selection
+
+P, R = selection.P, selection.R
+picks_setting = selection.parse_picks(cluster_picks, cfg["cluster_picks"])
+suggestions = selection.fbeta_suggestions(sweep_table, beta_precision, beta_recall)
+show = ["ii", "threshold", "fraction_kept", "overlap", "inflation", "clusters", "proteins", P, R]
+for side in ("precision", "recall"):
+    s = suggestions[side]
+    top = s["top"][show + [s["column"]]].round(4)
+    top.insert(0, "", np.where(s["top"]["close_to_best"], "*", ""))
+    print(f"Suggested for {side}: best {s['column']} (* = within 0.01 of the best)")
+    print(top.rename(columns={P: "precision", R: "recall"}).to_string(index=False)); print()
+
+picks = selection.resolve_picks(sweep_table, picks_setting, beta_precision, beta_recall)
+print("Picked (confidence 1 = most precise):")
+print(picks[["confidence", "ii", "chosen_by"] + show[1:]].rename(columns={P: "precision", R: "recall"})
+      .round(4).to_string(index=False))
+
+reference = None
+if config.uses_stemmap_inputs(cfg):
+    reference = {f"stem.MAP {k}": (v["precision"], v["recall"]) for k, v in config.STEMMAP_REFERENCE["picks"].items()}
+sel_dir = run_dir / "selection"
+selection.write_selection(sweep_table, picks, sel_dir, beta_precision=beta_precision, beta_recall=beta_recall,
+                          cluster_picks=picks_setting)
+fig = selection.pr_plot(sweep_table, picks, beta_precision=beta_precision, beta_recall=beta_recall, reference=reference,
+                        title="Clustering runs: precision vs recall on the training complexes")
+fig.write_html(sel_dir / "pr_plot.html", include_plotlyjs="cdn")
+for ext in ("png", "pdf"):
+    selection.pr_plot_static(sweep_table, picks, sel_dir / f"pr_plot.{ext}", beta_precision=beta_precision,
+                             beta_recall=beta_recall, reference=reference)
+print(f"saved: {sel_dir}")
+fig.show()
+""", "11. Pick clusterings")
 md("### 12. Final map")
 pending("B7", "stemmap.final_map: union, size filter, IDs, gene names; test evaluation", "12. Final map")
 md("### 13. Cytoscape tables and exports")

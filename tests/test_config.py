@@ -14,7 +14,7 @@ def test_defaults_match_design():
     assert cfg["holdout_frac"] == 0.1
     assert len(cfg["base_models"]) == 13
     assert cfg["sweep_thresholds"] is None
-    assert cfg["sweep_fractions"] == config.DEFAULT_SWEEP_FRACTIONS and len(cfg["sweep_fractions"]) == 12
+    assert cfg["sweep_fractions"] == config.DEFAULT_SWEEP_FRACTIONS and len(cfg["sweep_fractions"]) == 9
     assert cfg["autogluon_time_limit"] == config.RUNTIME_PROFILES["free"]["autogluon_time_limit"]
 
 
@@ -70,8 +70,8 @@ def test_published_fractions_monotonic():
 
 
 def test_default_sweep_fractions():
-    assert config.DEFAULT_SWEEP_SCORES_2024 == [0.987, 0.986, 0.984, 0.98, 0.95, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.1]
-    assert config.DEFAULT_SWEEP_FRACTIONS[0] == 0.001695 and config.DEFAULT_SWEEP_FRACTIONS[-1] == 1.0
+    assert config.DEFAULT_SWEEP_SCORES_2024 == [0.987, 0.986, 0.984, 0.98, 0.95, 0.9, 0.8, 0.7, 0.6]
+    assert config.DEFAULT_SWEEP_FRACTIONS[0] == 0.001695 and config.DEFAULT_SWEEP_FRACTIONS[-1] == 0.071881
     assert config.DEFAULT_SWEEP_FRACTIONS == sorted(config.DEFAULT_SWEEP_FRACTIONS)
 
 
@@ -92,7 +92,7 @@ def test_save_run_config(tmp_path):
 
 def test_summary_runs():
     s = config.summary(config.make_config(preset="reproduce_stemMAP"))
-    assert "12 network fractions" in s and "13 base models" in s and "1 extra combination" in s
+    assert "9 network fractions" in s and "13 base models" in s and "1 extra combination" in s
 
 
 def test_form_empty_fields_keep_preset():

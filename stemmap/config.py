@@ -35,11 +35,10 @@ PUBLISHED_THRESHOLD_FRACTIONS = {
     0.6: 0.071881, 0.5: 0.153039, 0.4: 0.257044, 0.3: 0.420415, 0.2: 0.657911, 0.1: 1.0,
 }
 
-#: Default sweep (decided 2026-12-08, arajar4): 12 of the 21 published thresholds, as fractions of the >= 0.1 network.
-#: Kept: both published picks (0.987 = ii52, 0.8 = ii1058), the best 2024 F0.5 (0.986) and F2 (0.8, 0.95, 0.7, 0.6, 0.5)
-#: thresholds, and the whole network (0.1); dropped near-duplicates (0.985-0.981, 0.96, 0.93, 0.91) and 0.3 / 0.2, where
-#: the 2024 clique precision / recall had flattened.
-DEFAULT_SWEEP_SCORES_2024 = [0.987, 0.986, 0.984, 0.98, 0.95, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.1]
+#: Default sweep: 9 thresholds, as fractions of the >= 0.1 network (the top 7.2 %). They include both stem.MAP picks
+#: (0.987 = ii52, 0.8 = ii1058). Lower thresholds (larger networks, up to the whole >= 0.1 network = fraction 1.0) can be
+#: added with ``sweep_fractions``; on the stem.MAP network they did not raise recall and took far longer to cluster.
+DEFAULT_SWEEP_SCORES_2024 = [0.987, 0.986, 0.984, 0.98, 0.95, 0.9, 0.8, 0.7, 0.6]
 DEFAULT_SWEEP_FRACTIONS = [PUBLISHED_THRESHOLD_FRACTIONS[t] for t in DEFAULT_SWEEP_SCORES_2024]
 
 #: Public Google Drive files (folder ``colab_complex_map_starter_files``), verified byte-identical
@@ -130,6 +129,7 @@ DEFAULTS = {
     "trim2threshold": True,
     "clique_samples": 10000,
     # selection and final map
+    "cluster_picks": "auto",            # 'auto' (best F-beta runs) or a list of run numbers / run-settings dicts
     "beta_precision": 0.5,
     "beta_recall": 2.0,
     "max_complex_size": 100,
@@ -167,6 +167,9 @@ PRESETS = {
         "mcl_inflations": [1.2, 3, 7],
         "clustering_combinations": [   # ii52's setting (max overlap 0.7), at ii52's fraction of the network
             {"fraction": PUBLISHED_THRESHOLD_FRACTIONS[0.987], "density": 0.35, "overlap": 0.7, "inflation": 7}],
+        "cluster_picks": [             # the stem.MAP picks ii52 and ii1058, by their settings
+            {"fraction": PUBLISHED_THRESHOLD_FRACTIONS[0.987], "density": 0.35, "overlap": 0.7, "inflation": 7},
+            {"fraction": PUBLISHED_THRESHOLD_FRACTIONS[0.8], "density": 0.35, "overlap": 0.8, "inflation": 1.2}],
         "id_prefix": "stemMAP",
     },
 }
@@ -247,6 +250,13 @@ def validate(cfg: dict) -> None:
         raise ValueError("sweep_fractions must be a non-empty list of values in (0, 1]")
     if cfg["sweep_thresholds"] is not None and not cfg["sweep_thresholds"]:
         raise ValueError("sweep_thresholds must be None or a non-empty list of scores")
+    cp = cfg["cluster_picks"]
+    if not (cp == "auto" or (isinstance(cp, (list, tuple)) and cp and
+                             all((isinstance(x, int) and not isinstance(x, bool) and x >= 0) or isinstance(x, dict)
+                                 for x in cp))):
+        raise ValueError("cluster_picks must be 'auto' or a non-empty list of run numbers / run-settings dicts")
+    if not (cfg["beta_precision"] > 0 and cfg["beta_recall"] > 0):
+        raise ValueError("beta_precision and beta_recall must be > 0")
 
 
 def _check_custom_inputs(cfg: dict) -> None:

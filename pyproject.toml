@@ -17,6 +17,7 @@ dependencies = [
     "openpyxl",
     "requests",
     "matplotlib",
+    "plotly",
     "scikit-learn",
 ]
 
